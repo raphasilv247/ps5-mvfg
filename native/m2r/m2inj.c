@@ -480,6 +480,8 @@ int main(void) {
     }
     out("waiting for the game's startup registration (up to %d s)...\n", WAIT_REG_S);
     struct reg_shared s;
+    struct reg_shared last; /* the last state read while the hook had run: the game can die right after it, and a read */
+    int have_last = 0;      /* of a dead process comes back all zero (rd() clears the buffer first) */
     const int riters = WAIT_REG_S * 1000 / POLL_MS;
     for (int i = 0; i < riters; i++) {
         if (!proc_alive(hooked)) {
@@ -487,8 +489,11 @@ int main(void) {
             return 1;
         }
         rd(hooked, data, &s, sizeof(s));
-        if (s.seen_calls > 0)
+        if (s.seen_calls > 0) {
+            last = s;
+            have_last = 1;
             break;
+        }
         sleep_ms(POLL_MS);
         if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
             out("...hooked pid %d, waiting for its registration (%ds)\n", hooked, (i + 1) * POLL_MS / 1000);
@@ -498,11 +503,21 @@ int main(void) {
      * result - firmware 11.20 showed an all-zero state read too early. */
     for (int w = 0; w < 5000 / POLL_MS && proc_alive(hooked); w++) {
         rd(hooked, data, &s, sizeof(s));
+        if (s.seen_calls > 0) {
+            last = s;
+            have_last = 1;
+        }
         if (s.alloc_done && (s.expanded || !s.want_expand))
             break;
         sleep_ms(POLL_MS);
     }
     rd(hooked, data, &s, sizeof(s));
+    if (s.seen_calls == 0 && have_last) {
+        out("the hook DID run (seen_calls %lu earlier) but the state is unreadable now: the game %s. Report below is the last\n"
+            "state seen before that.\n",
+            (unsigned long)last.seen_calls, proc_alive(hooked) ? "stopped answering" : "ended (crash or closed)");
+        s = last;
+    }
     out("seen_calls %lu\n", (unsigned long)s.seen_calls);
     if (s.seen_calls == 0) {
         out("the game did not call RegisterBuffers2 within the window (or it registered before we hooked). The hook is\n");
