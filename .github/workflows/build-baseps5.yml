@@ -69,7 +69,7 @@ jobs:
             toolchain/bin
           key: ps5-toolchain-${{ runner.os }}-${{ hashFiles('toolchain/setup.sh', 'toolchain/stubs/*.txt') }}
 
-            - name: Download Lossless.dll (private release asset in ps5-mvfg-assets, not bundled anywhere)
+      - name: Download Lossless.dll (private release asset in ps5-mvfg-assets, not bundled anywhere)
         env:
           GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
         run: |
