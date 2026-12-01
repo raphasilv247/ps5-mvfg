@@ -493,6 +493,15 @@ int main(void) {
         if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
             out("...hooked pid %d, waiting for its registration (%ds)\n", hooked, (i + 1) * POLL_MS / 1000);
     }
+    /* the hook runs on the game's main thread: seen_calls is its first instruction, the allocation and the combined
+     * registration come after it. Wait for it to finish (alloc_done, then expanded or given up) before reading the
+     * result - firmware 11.20 showed an all-zero state read too early. */
+    for (int w = 0; w < 5000 / POLL_MS && proc_alive(hooked); w++) {
+        rd(hooked, data, &s, sizeof(s));
+        if (s.alloc_done && (s.expanded || !s.want_expand))
+            break;
+        sleep_ms(POLL_MS);
+    }
     rd(hooked, data, &s, sizeof(s));
     out("seen_calls %lu\n", (unsigned long)s.seen_calls);
     if (s.seen_calls == 0) {

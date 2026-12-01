@@ -581,7 +581,20 @@ int main(void) {
     const pid_t pid = find_game();
     const uintptr_t base = pid > 0 ? (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0) : 0;
     struct reg_shared rs;
+    memset(&rs, 0, sizeof(rs));
+    /* the launch hook finishes its registration on the game's main thread and m2inj can return before that is done:
+     * give it up to 10 s before calling it a failure */
+    for (int w = 0; base && w < 400; w++) {
+        if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) == 0 && rs.magic == REG_MAGIC && rs.expanded)
+            break;
+        sleep_ms(25);
+    }
     if (!base || rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC || !rs.expanded) {
+        if (base)
+            out("hook state: alloc_done %lu want_expand %lu expanded %lu | buf0 alloc_rc %ld map_rc %ld phys %#lx virt "
+                "%#lx | dms %ld\n", (unsigned long)rs.alloc_done, (unsigned long)rs.want_expand,
+                (unsigned long)rs.expanded, (long)rs.alloc_rc[0], (long)rs.map_rc[0], (unsigned long)rs.buf_phys[0],
+                (unsigned long)rs.buf_virt[0], (long)rs.dms);
         out("the extra display buffers are not registered (pid %d, expanded %lu): frame generation cannot show its "
             "frames. Close the game and send this again.\nps5-fg: done\n",
             (int)pid, (unsigned long)(base ? rs.expanded : 0));

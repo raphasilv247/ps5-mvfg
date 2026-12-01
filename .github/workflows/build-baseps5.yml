@@ -1,0 +1,99 @@
+name: Build baseps5-tester.elf
+
+# Manual only: this links your own Lossless.dll (via a secret) and produces a payload for YOUR
+# jailbroken PS5, so it never runs on pull_request/push by itself.
+on:
+  workflow_dispatch:
+    inputs:
+      sf_pool_bytes:
+        description: "SF_POOL_BYTES override. 0 = base/Slim PS5 (no GPU -1 GiB pool). Leave default for Pro."
+        default: "0"
+        required: true
+      ps5sx2_ref:
+        description: "Swordpdf/PS5SX2 ref to pull native tooling + Vulkan headers from"
+        default: "main"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  LLVM_VERSION: "22.1.8" # must ship the x86_64-sie-ps5 target; bump together if you update it
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out ps5-mvfg
+        uses: actions/checkout@v4
+
+      # Only the pieces env.sh actually needs: native/proto tooling, ehframe.ld, Vulkan headers.
+      # Not the emulator itself, so this stays a shallow/sparse fetch.
+      - name: Check out PS5SX2 (native tooling + Vulkan headers only)
+        uses: actions/checkout@v4
+        with:
+          repository: Swordpdf/PS5SX2
+          ref: ${{ inputs.ps5sx2_ref }}
+          sparse-checkout: |
+            ps5/proto/native
+            ps5/coreorbis/orbis-shims
+            3rdparty/vulkan/include
+          sparse-checkout-cone-mode: false
+          path: PS5SX2
+
+      - name: Host packages (shader compiler + zlib for the native tool)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends glslang-tools spirv-tools zlib1g-dev
+
+      - name: Install LLVM ${{ env.LLVM_VERSION }} (ships clang --target=x86_64-sie-ps5 and ld.lld)
+        run: |
+          curl -fsSL -o /tmp/llvm.tar.xz \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz"
+          mkdir -p "$HOME/llvm"
+          tar -xJf /tmp/llvm.tar.xz -C "$HOME/llvm" --strip-components=1
+          echo "$HOME/llvm/bin" >> "$GITHUB_PATH"
+
+      - name: Sanity check the PS5 target
+        run: |
+          clang --target=x86_64-sie-ps5 --version
+          ld.lld --version
+
+      - name: Cache the PS5 payload SDKs (toolchain/setup.sh)
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/ps5-payload-sdk
+            toolchain/sdk285
+            toolchain/bin
+          key: ps5-toolchain-${{ runner.os }}-${{ hashFiles('toolchain/setup.sh', 'toolchain/stubs/*.txt') }}
+
+      - name: Decode Lossless.dll (your own licensed 3.2.2.0 copy, as a repo secret)
+        env:
+          LOSSLESS_DLL_BASE64: ${{ secrets.LOSSLESS_DLL_BASE64 }}
+        run: |
+          if [ -z "$LOSSLESS_DLL_BASE64" ]; then
+            echo "::error::Missing secret LOSSLESS_DLL_BASE64. Lossless Scaling is a paid app: this repo and" \
+                 "this workflow never ship it. Add your own copy once, from your machine:" \
+                 "  base64 -w0 'path/to/Lossless.dll' | gh secret set LOSSLESS_DLL_BASE64 --repo <you>/<this-repo>"
+            exit 1
+          fi
+          echo "$LOSSLESS_DLL_BASE64" | base64 -d > Lossless.dll
+          echo "Lossless.dll: $(stat -c %s Lossless.dll) bytes"
+
+      - name: Set up the local toolchain (downloads the two payload SDKs, builds ps5-native-tool)
+        run: bash toolchain/setup.sh
+
+      - name: Build the module + baseps5-tester.elf (VARIANT=120, 40->120 with 30->60 fallback)
+        env:
+          PS5SX2: ${{ github.workspace }}/PS5SX2
+          SF_POOL_BYTES: ${{ inputs.sf_pool_bytes }}
+        run: bash toolchain/build-all.sh
+
+      - name: Upload the built ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseps5-tester-sfpool${{ inputs.sf_pool_bytes }}
+          path: native/one/ps5-fg-tester.elf
+          if-no-files-found: error
