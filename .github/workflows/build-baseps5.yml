@@ -69,17 +69,14 @@ jobs:
             toolchain/bin
           key: ps5-toolchain-${{ runner.os }}-${{ hashFiles('toolchain/setup.sh', 'toolchain/stubs/*.txt') }}
 
-      - name: Decode Lossless.dll (your own licensed 3.2.2.0 copy, as a repo secret)
+            - name: Download Lossless.dll (private release asset in ps5-mvfg-assets, not bundled anywhere)
         env:
-          LOSSLESS_DLL_BASE64: ${{ secrets.LOSSLESS_DLL_BASE64 }}
+          GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
         run: |
-          if [ -z "$LOSSLESS_DLL_BASE64" ]; then
-            echo "::error::Missing secret LOSSLESS_DLL_BASE64. Lossless Scaling is a paid app: this repo and" \
-                 "this workflow never ship it. Add your own copy once, from your machine:" \
-                 "  base64 -w0 'path/to/Lossless.dll' | gh secret set LOSSLESS_DLL_BASE64 --repo <you>/<this-repo>"
-            exit 1
-          fi
-          echo "$LOSSLESS_DLL_BASE64" | base64 -d > Lossless.dll
+          gh release download lossless-dll \
+            --repo raphasilv247/ps5-mvfg-assets \
+            --pattern 'Lossless.dll' \
+            --output Lossless.dll
           echo "Lossless.dll: $(stat -c %s Lossless.dll) bytes"
 
       - name: Set up the local toolchain (downloads the two payload SDKs, builds ps5-native-tool)
